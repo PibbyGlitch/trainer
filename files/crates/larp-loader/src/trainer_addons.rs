@@ -494,6 +494,56 @@ pub fn busy() -> bool {
         || TRAVEL.try_lock().is_ok_and(|t| t.is_some())
 }
 
+/// The name of a car's tracker property, the size of one of the game's property types, and where the name
+/// of each tracker type was blanked with what vehicle the player was in at the last look.
+const TRACKER: u32 = 0x8c57_0222;
+const TYPE_BYTES: usize = 0x48;
+static UNTRACKED: std::sync::Mutex<(usize, Vec<usize>)> = std::sync::Mutex::new((0, Vec::new()));
+
+/// Each frame, on the game's thread: while `on`, the tracker types of the car the player gets into (and the
+/// ones listed beside them) lose their name, so nothing in the game finds a tracker on any car. Off puts the
+/// names back. `record_of` is the game's function that gives an entity's record of properties.
+///
+/// # Safety
+/// `record_of` is that function or 0, and this is the game's thread.
+#[cfg(windows)]
+pub unsafe fn no_trackers(on: bool, player_vehicle: Option<usize>, record_of: usize) {
+    let mut state = UNTRACKED.lock().unwrap_or_else(|e| e.into_inner());
+    if !on {
+        for at in state.1.drain(..) {
+            write(at, &TRACKER.to_le_bytes());
+        }
+        state.0 = 0;
+        return;
+    }
+    let Some(vehicle) = player_vehicle.and_then(read_u64).filter(|v| *v > 0x10000) else {
+        state.0 = 0;
+        return;
+    };
+    if record_of == 0 || std::mem::replace(&mut state.0, vehicle) == vehicle {
+        return;
+    }
+    let Some(id) = read_u32(vehicle + 0x9c) else { return };
+    // SAFETY: the game's own lookup, checked by its first bytes: an id in, a pointer or null out.
+    let record = unsafe { std::mem::transmute::<usize, unsafe extern "win64" fn(u32) -> usize>(record_of)(id) };
+    let (Some(count), Some(list)) = (read_u32(record + 0x304), read_u64(record + 0x308)) else { return };
+    for i in 0..(count as usize).min(512) {
+        let Some(kind) = read_u64(list + 8 * i).and_then(|property| read_u64(property + 0x10)) else { continue };
+        if read_u32(kind + 0xc) != Some(TRACKER) {
+            continue;
+        }
+        let table = read_u64(kind);
+        let beside = (1..=8).flat_map(|n| [kind.wrapping_sub(n * TYPE_BYTES), kind + n * TYPE_BYTES]);
+        for at in beside.chain([kind]) {
+            if read_u64(at) == table && read_u32(at + 0xc) == Some(TRACKER) {
+                write(at + 0xc, &0u32.to_le_bytes());
+                state.1.push(at + 0xc);
+            }
+        }
+        crate::trainer_actions::jot(format_args!("no car trackers: {} tracker types blanked", state.1.len()));
+    }
+}
+
 /// Each frame, on the game's thread: the player's car pushed forward while the gas is held.
 /// `player_vehicle` is the global that holds the vehicle the player is in.
 #[cfg(windows)]

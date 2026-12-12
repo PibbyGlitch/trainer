@@ -2951,6 +2951,8 @@ impl Game {
         // SAFETY: forwarded from this function's contract; the setter is checked by its first bytes.
         unsafe { crate::trainer_addons::key_cloner(self.base, self.position(), self.function(LOCK_SET)) };
         crate::trainer_addons::drive(self.at(Site::PlayerVehicle));
+        // SAFETY: forwarded from this function's contract; the lookup was checked when its hook went in.
+        unsafe { crate::trainer_addons::no_trackers(NO_TRACKERS.load(Relaxed), self.at(Site::PlayerVehicle), PROPERTIES_OF.load(Relaxed)) };
         // SAFETY: forwarded from this function's contract; the setter is checked by its first bytes.
         unsafe { crate::trainer_addons::mad_drivers(self.base, self.function(STYLE_SET)) };
         crate::trainer_addons::slippery(self.base);
