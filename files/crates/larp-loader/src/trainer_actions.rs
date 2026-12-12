@@ -1176,8 +1176,9 @@ const VEHICLE_PARTS_COUNT_AT: usize = 0xc4;
 const VEHICLE_PARTS_AT: usize = 0xc8;
 const VEHICLE_PART_SIZE: usize = 0x14;
 const VEHICLE_MOST_PARTS: u32 = 64;
-/// Frames between repairs of an indestructible vehicle.
-const VEHICLE_KEEP_EVERY: u64 = 5;
+/// Frames between repairs of an indestructible vehicle: every frame, since a hard crash's damage stalled the
+/// engine between repairs five frames apart.
+const VEHICLE_KEEP_EVERY: u64 = 1;
 
 /// Every [`Site`], in its order.
 const ALL_SITES: [Site; SITES] = [
