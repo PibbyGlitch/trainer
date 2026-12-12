@@ -756,8 +756,14 @@ pub mod clothes {
                 0x44e2_1c90_e8b8_0b13,
             ],
         ),
-        ("Chase event suit A (male)", &[0x44e2_1c90_4084_05aa, 0x1e2f_0834_37d1_4207]),
-        ("Chase event suit B (male)", &[0x44e2_1c90_1a63_cd8e]),
+        (
+            "Chase event suit A (male)",
+            &[0x44e2_1c90_31e1_a092, 0x44e2_1c90_4084_05aa, 0x1e2f_0834_37d1_4207, 0xd9e5_ee46_c698_79c5],
+        ),
+        (
+            "Chase event suit B (male)",
+            &[0x44e2_1c90_bc12_dbd9, 0x44e2_1c90_a839_d1ac, 0x44e2_1c90_5424_b945, 0x44e2_1c90_1a63_cd8e, 0x44e2_1c90_f253_ef95],
+        ),
     ];
 
     /// A change the game is still loading: the ped's entity id and its ticket in the pool, the handle, and
@@ -911,6 +917,9 @@ pub mod clothes {
     /// The item at `index` of [`names`]: its name and its clothes.
     fn pick(base: usize, index: usize, categories: &HashMap<u32, u32>) -> Result<(String, Vec<u64>), String> {
         if let Some((name, items)) = SUITS.get(index) {
+            if items.iter().any(|item| !categories.contains_key(&(*item as u32))) {
+                return Err("the game has not loaded that suit here".into());
+            }
             return Ok(((*name).to_owned(), items.to_vec()));
         }
         let (hash, text) = LISTED
