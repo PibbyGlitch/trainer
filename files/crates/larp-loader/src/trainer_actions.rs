@@ -1176,6 +1176,12 @@ const VEHICLE_PARTS_COUNT_AT: usize = 0xc4;
 const VEHICLE_PARTS_AT: usize = 0xc8;
 const VEHICLE_PART_SIZE: usize = 0x14;
 const VEHICLE_MOST_PARTS: u32 = 64;
+/// The title's breakdown of an engine, which shuts it off seconds after a hard crash whatever the vehicle's
+/// health (`(the engine + 0x58, how)`; it sets bit 8 of the engine's flags and stops it), found 2026-12-12 by
+/// watching those flags through a crash. The engine's vehicle is at its +8, in the low bits some flags.
+const ENGINE_BREAKDOWN: (usize, [u8; 12]) = (0x164_6c20, [0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53]);
+const BREAKDOWN_PUSHES: usize = 5;
+const BREAKDOWN_ENGINE_AT: usize = 0x58;
 /// Frames between repairs of an indestructible vehicle: every frame, since a hard crash's damage stalled the
 /// engine between repairs five frames apart.
 const VEHICLE_KEEP_EVERY: u64 = 1;
@@ -1244,6 +1250,10 @@ static LAST_MODEL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 /// The weather types' hashes were logged.
 static WEATHERS_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static VEHICLE_INVULNERABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The vehicle the player is in while [`VEHICLE_INVULNERABLE`], else 0.
+static KEPT_CAR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Where the title's breakdown of an engine goes on after [`breakdown_hook`] (0: not hooked).
+static BREAKDOWN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// The health object of the vehicle the player is in while [`VEHICLE_INVULNERABLE`], else 0.
 static VEHICLE_HEALTH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// Where the title's change of health goes on after [`damage_hook`] (0: not hooked).
@@ -1775,6 +1785,8 @@ impl Game {
     /// On the title's thread, from the deferred call.
     unsafe fn keep_vehicle(&self) {
         use std::sync::atomic::Ordering::Relaxed;
+        let kept = if VEHICLE_INVULNERABLE.load(Relaxed) { self.at(Site::PlayerVehicle).and_then(read_u64).unwrap_or(0) } else { 0 };
+        KEPT_CAR.store(if kept > 0x10000 { kept as usize } else { 0 }, Relaxed);
         if VEHICLE_INVULNERABLE.load(Relaxed) && FRAMES.load(Relaxed).is_multiple_of(VEHICLE_KEEP_EVERY) {
             // SAFETY: forwarded from this function's contract. On foot it says so and does nothing.
             let _ = unsafe { self.repair_vehicle() };
@@ -1889,6 +1901,7 @@ impl Game {
             EVENT_NEW, THREAT_EVENT, POST_EVENT, MESSAGE_NEW, PED_POOL_REF, COMBAT_GET, VEHICLE_SPAWN, MODEL_INFO,
             TEXT_LOOKUP, DEFINITIONS, DEFINITION_OF, GIVE_WEAPON, GRAVITY_SET, VEHICLE_REPAIR, VEHICLE_PARTS_OF,
             VEHICLE_PART_RESET, ADD_EXPLOSION, LOCK_SET, PED_TELEPORT, GROUND_HEIGHT, STYLE_SET, PROPERTY, PROPERTIES,
+            ENGINE_BREAKDOWN,
         )
     }
 
@@ -3427,6 +3440,34 @@ unsafe extern "win64" fn property_hook(out: *mut u32, entity: u32, tag: u32) -> 
     out
 }
 
+/// Runs in place of the title's breakdown of an engine: the engine of the indestructible vehicle the player
+/// is in is left running, any other breaks down as it did.
+#[cfg(windows)]
+unsafe extern "win64" fn breakdown_hook(part: usize, how: u8) -> usize {
+    use std::sync::atomic::Ordering::Relaxed;
+    let kept = KEPT_CAR.load(Relaxed);
+    // SAFETY: the title passes a part of a live engine, whose vehicle is in the engine's second field.
+    if kept != 0 && unsafe { *((part - BREAKDOWN_ENGINE_AT + 8) as *const usize) } & !0xf == kept {
+        return 0;
+    }
+    // SAFETY: the breakdown's own first pushes, then the rest of it, with what it was given.
+    unsafe { std::mem::transmute::<usize, unsafe extern "win64" fn(usize, u8) -> usize>(BREAKDOWN.load(Relaxed))(part, how) }
+}
+
+/// [`breakdown_hook`] over the title's breakdown of an engine.
+///
+/// # Safety
+/// `game` is the title's mapped executable, and none of its code runs yet.
+#[cfg(windows)]
+unsafe fn hook_breakdown(game: &Game) -> Result<(), String> {
+    let at = game.function(ENGINE_BREAKDOWN).ok_or("the title's engine breakdown is not the one expected")?;
+    let hook = breakdown_hook as unsafe extern "win64" fn(usize, u8) -> usize as usize;
+    // SAFETY: forwarded from this function's contract; it begins with the pushes checked above.
+    let rest = unsafe { hook_pushes(at, &ENGINE_BREAKDOWN.1[..BREAKDOWN_PUSHES], hook) }?;
+    BREAKDOWN.store(rest, std::sync::atomic::Ordering::Relaxed);
+    Ok(())
+}
+
 /// [`property_hook`] in place of the title's lookup of a property.
 ///
 /// # Safety
@@ -3548,6 +3589,11 @@ pub unsafe fn start(base: usize, info: &larp_pe::ImageInfo) -> Result<String, St
     match unsafe { crate::callhook::redirect_call(base + IMPACT_RECORD_CALL, base + IMPACT_RECORD, impact_hook) } {
         Ok(()) => tracing::info!("Trainer: explosive rounds watch where bullets land"),
         Err(why) => tracing::warn!("Trainer: no explosive rounds: {why}"),
+    }
+    // SAFETY: forwarded from this function's contract.
+    match unsafe { hook_breakdown(&game) } {
+        Ok(()) => tracing::info!("Trainer: indestructible vehicle keeps its engine from breaking down"),
+        Err(why) => tracing::warn!("Trainer: an indestructible vehicle's engine can still break down: {why}"),
     }
     // SAFETY: forwarded from this function's contract.
     match unsafe { hook_property(&game) } {
