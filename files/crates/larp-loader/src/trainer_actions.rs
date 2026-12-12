@@ -1181,10 +1181,16 @@ const VEHICLE_MOST_PARTS: u32 = 64;
 /// watching those flags through a crash. The engine's vehicle is at its +8, in the low bits some flags.
 const ENGINE_BREAKDOWN: (usize, [u8; 12]) = (0x164_6c20, [0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53]);
 const BREAKDOWN_PUSHES: usize = 5;
+/// The title's start or stop of an engine (`(the engine, a request)`), an engine's flags, the flag a breakdown
+/// sets, and the request that starts it at once whoever sits in it (on, as its callers set the second byte,
+/// not a crank, no check of the driver, then -1.0). Starting clears the breakdown's flag.
+const ENGINE_START: (usize, [u8; 12]) = (0x076_7660, [0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83]);
+const ENGINE_FLAGS_AT: usize = 0x10;
+const ENGINE_BROKEN: u32 = 0x100;
+const ENGINE_ON: [u8; 8] = [1, 1, 0, 1, 0, 0, 0x80, 0xbf];
 const BREAKDOWN_ENGINE_AT: usize = 0x58;
-/// Frames between repairs of an indestructible vehicle: every frame, since a hard crash's damage stalled the
-/// engine between repairs five frames apart.
-const VEHICLE_KEEP_EVERY: u64 = 1;
+/// Frames between repairs of an indestructible vehicle.
+const VEHICLE_KEEP_EVERY: u64 = 5;
 
 /// Every [`Site`], in its order.
 const ALL_SITES: [Site; SITES] = [
@@ -1252,6 +1258,8 @@ static WEATHERS_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 static VEHICLE_INVULNERABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The vehicle the player is in while [`VEHICLE_INVULNERABLE`], else 0.
 static KEPT_CAR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Losses of the indestructible vehicle's health logged with where they came from.
+static CAR_LOGGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Where the title's breakdown of an engine goes on after [`breakdown_hook`] (0: not hooked).
 static BREAKDOWN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// The health object of the vehicle the player is in while [`VEHICLE_INVULNERABLE`], else 0.
@@ -1787,6 +1795,22 @@ impl Game {
         use std::sync::atomic::Ordering::Relaxed;
         let kept = if VEHICLE_INVULNERABLE.load(Relaxed) { self.at(Site::PlayerVehicle).and_then(read_u64).unwrap_or(0) } else { 0 };
         KEPT_CAR.store(if kept > 0x10000 { kept as usize } else { 0 }, Relaxed);
+        if kept > 0x10000
+            && let (Some(engine_of), Some(start)) = (self.function(VEHICLE_PARTS_OF), self.function(ENGINE_START))
+            && let Some(id) = read_u32(kept as usize + ENTITY_ID_AT)
+        {
+            // SAFETY: the game's component lookup and its start of an engine, both checked by their first
+            // bytes, on its thread, with a request as its own callers build one.
+            unsafe {
+                let engine = std::mem::transmute::<usize, unsafe extern "win64" fn(u32) -> usize>(engine_of)(id);
+                if engine > 0x10000 && read_u32(engine + ENGINE_FLAGS_AT).is_some_and(|flags| flags & ENGINE_BROKEN != 0) {
+                    std::mem::transmute::<usize, unsafe extern "win64" fn(usize, *const u8)>(start)(engine, ENGINE_ON.as_ptr());
+                    if CAR_LOGGED.fetch_add(1, Relaxed) < 40 {
+                        jot(format_args!("indestructible vehicle: a broken down engine started again"));
+                    }
+                }
+            }
+        }
         if VEHICLE_INVULNERABLE.load(Relaxed) && FRAMES.load(Relaxed).is_multiple_of(VEHICLE_KEEP_EVERY) {
             // SAFETY: forwarded from this function's contract. On foot it says so and does nothing.
             let _ = unsafe { self.repair_vehicle() };
@@ -1901,7 +1925,7 @@ impl Game {
             EVENT_NEW, THREAT_EVENT, POST_EVENT, MESSAGE_NEW, PED_POOL_REF, COMBAT_GET, VEHICLE_SPAWN, MODEL_INFO,
             TEXT_LOOKUP, DEFINITIONS, DEFINITION_OF, GIVE_WEAPON, GRAVITY_SET, VEHICLE_REPAIR, VEHICLE_PARTS_OF,
             VEHICLE_PART_RESET, ADD_EXPLOSION, LOCK_SET, PED_TELEPORT, GROUND_HEIGHT, STYLE_SET, PROPERTY, PROPERTIES,
-            ENGINE_BREAKDOWN,
+            ENGINE_BREAKDOWN, ENGINE_START,
         )
     }
 
@@ -3179,6 +3203,9 @@ unsafe extern "win64" fn damage_hook(health: usize, by: f32, how: u32) {
         trace_damage(health, by, how);
     }
     if by < 0.0 && guarded(health) {
+        if health == VEHICLE_HEALTH.load(Relaxed) && CAR_LOGGED.fetch_add(1, Relaxed) < 30 {
+            jot(format_args!("indestructible vehicle: loss of {by:.1} (kind {how:#x}) stopped, from {}", callers()));
+        }
         if health == PLAYER_HEALTH.load(Relaxed) {
             let total = read_u32(health + HEALTH_NOW_AT).map_or(f32::NAN, f32::from_bits);
             // Every loss as big as the health there is, and the first few of the rest.
@@ -3448,6 +3475,9 @@ unsafe extern "win64" fn breakdown_hook(part: usize, how: u8) -> usize {
     let kept = KEPT_CAR.load(Relaxed);
     // SAFETY: the title passes a part of a live engine, whose vehicle is in the engine's second field.
     if kept != 0 && unsafe { *((part - BREAKDOWN_ENGINE_AT + 8) as *const usize) } & !0xf == kept {
+        if CAR_LOGGED.fetch_add(1, Relaxed) < 40 {
+            jot(format_args!("indestructible vehicle: engine breakdown stopped, from {}", callers()));
+        }
         return 0;
     }
     // SAFETY: the breakdown's own first pushes, then the rest of it, with what it was given.
