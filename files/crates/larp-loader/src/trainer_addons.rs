@@ -494,15 +494,14 @@ pub fn busy() -> bool {
         || TRAVEL.try_lock().is_ok_and(|t| t.is_some())
 }
 
-/// The name of a car's tracker property, the size of one of the game's property types, and where the name
-/// of each tracker type was blanked with what vehicle the player was in at the last look.
+/// The name of a car's tracker property, and each tracker emptied with the type it had, after the vehicle
+/// the player was in at the last look.
 const TRACKER: u32 = 0x8c57_0222;
-const TYPE_BYTES: usize = 0x48;
-static UNTRACKED: std::sync::Mutex<(usize, Vec<usize>)> = std::sync::Mutex::new((0, Vec::new()));
+static UNTRACKED: std::sync::Mutex<(usize, Vec<(usize, u32)>)> = std::sync::Mutex::new((0, Vec::new()));
 
-/// Each frame, on the game's thread: while `on`, the tracker types of the car the player gets into (and the
-/// ones listed beside them) lose their name, so nothing in the game finds a tracker on any car. Off puts the
-/// names back. `record_of` is the game's function that gives an entity's record of properties.
+/// Each frame, on the game's thread: while `on`, the tracker of the car the player gets into loses its type,
+/// which the game reads as no tracker (its beeping, in the title's 0x38a330, stops at a type of 0). Off puts
+/// the types back. `record_of` is the game's function that gives an entity's record of properties.
 ///
 /// # Safety
 /// `record_of` is that function or 0, and this is the game's thread.
@@ -510,8 +509,8 @@ static UNTRACKED: std::sync::Mutex<(usize, Vec<usize>)> = std::sync::Mutex::new(
 pub unsafe fn no_trackers(on: bool, player_vehicle: Option<usize>, record_of: usize) {
     let mut state = UNTRACKED.lock().unwrap_or_else(|e| e.into_inner());
     if !on {
-        for at in state.1.drain(..) {
-            write(at, &TRACKER.to_le_bytes());
+        for (at, was) in state.1.drain(..) {
+            write(at, &was.to_le_bytes());
         }
         state.0 = 0;
         return;
@@ -528,19 +527,15 @@ pub unsafe fn no_trackers(on: bool, player_vehicle: Option<usize>, record_of: us
     let record = unsafe { std::mem::transmute::<usize, unsafe extern "win64" fn(u32) -> usize>(record_of)(id) };
     let (Some(count), Some(list)) = (read_u32(record + 0x304), read_u64(record + 0x308)) else { return };
     for i in 0..(count as usize).min(512) {
-        let Some(kind) = read_u64(list + 8 * i).and_then(|property| read_u64(property + 0x10)) else { continue };
-        if read_u32(kind + 0xc) != Some(TRACKER) {
+        let Some(property) = read_u64(list + 8 * i) else { continue };
+        if read_u64(property + 0x10).and_then(|kind| read_u32(kind + 0xc)) != Some(TRACKER) {
             continue;
         }
-        let table = read_u64(kind);
-        let beside = (1..=8).flat_map(|n| [kind.wrapping_sub(n * TYPE_BYTES), kind + n * TYPE_BYTES]);
-        for at in beside.chain([kind]) {
-            if read_u64(at) == table && read_u32(at + 0xc) == Some(TRACKER) {
-                write(at + 0xc, &0u32.to_le_bytes());
-                state.1.push(at + 0xc);
-            }
+        if let Some(was) = read_u32(property + 0x20).filter(|was| *was != 0) {
+            write(property + 0x20, &0u32.to_le_bytes());
+            state.1.push((property + 0x20, was));
+            crate::trainer_actions::jot(format_args!("no car trackers: tracker {was:#x} of vehicle {id:#x} emptied"));
         }
-        crate::trainer_actions::jot(format_args!("no car trackers: {} tracker types blanked", state.1.len()));
     }
 }
 
