@@ -492,6 +492,8 @@ pub enum Action {
     MadDrivers(bool),
     /// Cars kept sliding sideways while on.
     SlipperyCars(bool),
+    /// Every car answered for as having no tracker while on ([`property_hook`]).
+    NoTrackers(bool),
     /// The player put where the map's cursor was last (a marker placed puts the cursor on it).
     TeleportMap,
     /// The player put at this one of [`crate::trainer_addons::CHASE_SPOTS`].
@@ -639,6 +641,9 @@ static PLAYER_HEALTH: std::sync::atomic::AtomicUsize = std::sync::atomic::Atomic
 static HEALTH_UPDATE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static HEALTH_REFILL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static NEVER_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static NO_TRACKERS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The title's record of an entity's properties (see [`PROPERTIES`]) once [`property_hook`] is in, else 0.
+static PROPERTIES_OF: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static INFINITE_STAMINA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static INFINITE_FOCUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The console layer tells the title it can reach the internet: the menu does nothing (single player only).
@@ -1882,7 +1887,7 @@ impl Game {
             HEALTH_FULL, HEALTH_DELTA, WANTED_POINTS_SET, WANTED_POINTS_MOST, WANTED_LEVEL_OF, WANTED_THRESHOLD,
             EVENT_NEW, THREAT_EVENT, POST_EVENT, MESSAGE_NEW, PED_POOL_REF, COMBAT_GET, VEHICLE_SPAWN, MODEL_INFO,
             TEXT_LOOKUP, DEFINITIONS, DEFINITION_OF, GIVE_WEAPON, GRAVITY_SET, VEHICLE_REPAIR, VEHICLE_PARTS_OF,
-            VEHICLE_PART_RESET, ADD_EXPLOSION, LOCK_SET, PED_TELEPORT, GROUND_HEIGHT, STYLE_SET,
+            VEHICLE_PART_RESET, ADD_EXPLOSION, LOCK_SET, PED_TELEPORT, GROUND_HEIGHT, STYLE_SET, PROPERTY, PROPERTIES,
         )
     }
 
@@ -2599,6 +2604,13 @@ impl Game {
                 Ok(crate::trainer_addons::set_mad_drivers(on))
             }
             Action::SlipperyCars(on) => Ok(crate::trainer_addons::set_slippery(on)),
+            Action::NoTrackers(on) => {
+                if PROPERTIES_OF.load(Relaxed) == 0 {
+                    return Err("not found in this game build".into());
+                }
+                NO_TRACKERS.store(on, Relaxed);
+                Ok(if on { "cars answer as having no tracker".into() } else { "car trackers as the game has them".into() })
+            }
             Action::Clothes(what, index) => {
                 let near: Vec<usize> = self
                     .nearest(&self.peds().unwrap_or_default(), self.position(), crate::trainer_addons::clothes::NEARBY)
@@ -3363,6 +3375,75 @@ unsafe extern "win64" fn level_hook(points: i32) -> i32 {
     (2..=6).rev().find(|n| reached(*n)).unwrap_or_else(|| i32::from(reached(1)))
 }
 
+/// Car trackers (found 2026-12-11 on 1.0.2.1, from the two places the hash of `tracker` is in the title's
+/// code): a property of an entity is looked up by `(out, entity id, tag) -> ` at 0x1244dc0, which walks the
+/// entity's record (0x4e681d0 by id: how many properties at 0x304, pointers to them at 0x308; a property
+/// names its tag at 0xc of what its 0x10 points to and holds its value at 0x20) and gives 0 for a tag the
+/// entity has not. The lookup is replaced by [`property_hook`], which gives 0 for `tracker` while
+/// [`NO_TRACKERS`] and otherwise what the title's gave. Untested in game: what the police hear of a tracked
+/// car was not found, so this may not be all of it.
+const PROPERTY: (usize, [u8; 24]) = (
+    0x124_4dc0,
+    [
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x89, 0xce, 0x89, 0xd1,
+        0x44, 0x89, 0xc7, 0xe8,
+    ],
+);
+const PROPERTIES: (usize, [u8; 12]) = (0x4e6_81d0, [0xb8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8d, 0x15, 0xd4, 0x71, 0xd5, 0x05]);
+/// joaat of `tracker`.
+const TRACKER: u32 = 0x8c57_0222;
+
+/// The value of `entity`'s property `tag`, 0 where it has none, as the title's lookup works it out.
+#[cfg(windows)]
+fn property(entity: u32, tag: u32) -> u32 {
+    use std::sync::atomic::Ordering::Relaxed;
+    // SAFETY: the title's record of an entity, checked when the hook went in: an id in, a pointer or null out.
+    let record = unsafe { std::mem::transmute::<usize, unsafe extern "win64" fn(u32) -> usize>(PROPERTIES_OF.load(Relaxed))(entity) };
+    if record == 0 {
+        return 0;
+    }
+    // SAFETY: the record's own count and list, and each property's name and value, read as the title's
+    // lookup reads them (it checks no more than this), on the thread that called it.
+    unsafe {
+        let count = *((record + 0x304) as *const u32) as usize;
+        let list = *((record + 0x308) as *const *const usize);
+        (0..count)
+            .map(|i| *list.add(i))
+            .find(|property| *((*((property + 0x10) as *const usize) + 0xc) as *const u32) == tag)
+            .map_or(0, |property| *((property + 0x20) as *const u32))
+    }
+}
+
+/// Runs in place of the title's lookup of a property (see [`PROPERTY`]).
+#[cfg(windows)]
+unsafe extern "win64" fn property_hook(out: *mut u32, entity: u32, tag: u32) -> *mut u32 {
+    use std::sync::atomic::Ordering::Relaxed;
+    let value = if tag == TRACKER && NO_TRACKERS.load(Relaxed) { 0 } else { property(entity, tag) };
+    // SAFETY: the place the title's caller gave its own lookup for the answer.
+    unsafe { *out = value };
+    out
+}
+
+/// [`property_hook`] in place of the title's lookup of a property.
+///
+/// # Safety
+/// `game` is the title's mapped executable, and none of its code runs yet.
+#[cfg(windows)]
+unsafe fn hook_property(game: &Game) -> Result<(), String> {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (Some(lookup), Some(record)) = (game.function(PROPERTY), game.function(PROPERTIES)) else {
+        return Err("the title's property lookup is not the one expected".into());
+    };
+    PROPERTIES_OF.store(record, Relaxed);
+    let hook = property_hook as unsafe extern "win64" fn(*mut u32, u32, u32) -> *mut u32 as usize;
+    // SAFETY: forwarded from this function's contract; the hook does all the lookup did.
+    if let Err(why) = unsafe { replace(lookup, hook) } {
+        PROPERTIES_OF.store(0, Relaxed);
+        return Err(why);
+    }
+    Ok(())
+}
+
 /// Wanted points stopped by [`points_hook`] that were logged.
 static BLOCKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -3464,6 +3545,11 @@ pub unsafe fn start(base: usize, info: &larp_pe::ImageInfo) -> Result<String, St
     match unsafe { crate::callhook::redirect_call(base + IMPACT_RECORD_CALL, base + IMPACT_RECORD, impact_hook) } {
         Ok(()) => tracing::info!("Trainer: explosive rounds watch where bullets land"),
         Err(why) => tracing::warn!("Trainer: no explosive rounds: {why}"),
+    }
+    // SAFETY: forwarded from this function's contract.
+    match unsafe { hook_property(&game) } {
+        Ok(()) => tracing::info!("Trainer: no car trackers answers the game's lookup of a car's tracker"),
+        Err(why) => tracing::warn!("Trainer: no car trackers: {why}"),
     }
     // SAFETY: forwarded from this function's contract.
     match unsafe { hook_wanted(&game) } {

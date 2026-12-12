@@ -52,6 +52,8 @@ pub enum Ask {
     GravityOnPlayer(bool),
     /// Traffic driving its fastest while on.
     MadDrivers(bool),
+    /// Every car answered for as having no tracker while on.
+    NoTrackers(bool),
     /// Cars kept sliding sideways while on.
     SlipperyCars(bool),
     /// The two full peds nearest the player made to fight each other.
@@ -160,6 +162,7 @@ enum Flag {
     GravityOnPlayer,
     MadDrivers,
     SlipperyCars,
+    NoTrackers,
 }
 
 /// A number the menu keeps and Left / Right change.
@@ -434,6 +437,7 @@ const PAGES: &[(&str, &[Line])] = &[
             Line::Do("Repair vehicle", Ask::RepairVehicle),
             Line::Toggle("Indestructible vehicle", Flag::VehicleInvulnerable),
             Line::Toggle("Key cloner: unlock nearby", Flag::KeyCloner),
+            Line::Toggle("No car trackers", Flag::NoTrackers),
             Line::Show("Last spawned", Readout::LastVehicle),
         ],
     ),
@@ -874,6 +878,7 @@ struct Trainer {
     gravity_on_player: bool,
     mad_drivers: bool,
     slippery_cars: bool,
+    no_trackers: bool,
     wanted: i32,
     /// The vehicle picked in the game's list.
     model: u32,
@@ -921,6 +926,7 @@ impl Trainer {
             gravity_on_player: true,
             mad_drivers: false,
             slippery_cars: false,
+            no_trackers: false,
             wanted: 0,
             model: 0,
             give: 0,
@@ -965,6 +971,7 @@ impl Trainer {
             Flag::GravityOnPlayer => self.gravity_on_player,
             Flag::MadDrivers => self.mad_drivers,
             Flag::SlipperyCars => self.slippery_cars,
+            Flag::NoTrackers => self.no_trackers,
         }
     }
 
@@ -1013,6 +1020,10 @@ impl Trainer {
             Flag::SlipperyCars => {
                 self.slippery_cars = !self.slippery_cars;
                 Self::ask(Ask::SlipperyCars(self.slippery_cars));
+            }
+            Flag::NoTrackers => {
+                self.no_trackers = !self.no_trackers;
+                Self::ask(Ask::NoTrackers(self.no_trackers));
             }
         }
         if KEPT.iter().any(|(_, f)| *f == flag) {
