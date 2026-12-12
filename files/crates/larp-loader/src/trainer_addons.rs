@@ -685,8 +685,9 @@ pub mod clothes {
     const WOMENS: [&str; 5] = ["bras", "dress", "skirts", "lingerie", "swimsuit"];
 
     /// Suits kept here by item, so they are on the list wherever the player is. The first two are the
-    /// game's `GARMENT_S01_COSTUMEANIMAL_MR1_000_001` and `..._FR1_000_001`.
-    const SUITS: [(&str, &[u64]); 5] = [
+    /// game's `GARMENT_S01_COSTUMEANIMAL_MR1_000_001` and `..._FR1_000_001`. The last two load with the
+    /// No Paws Clause event.
+    const SUITS: [(&str, &[u64]); 7] = [
         ("Animal suit (male)", &[0x44e2_1c90_696f_8cd4]),
         ("Animal suit (female)", &[0x44e2_1c90_ad37_e894]),
         ("Animal suit 2 (male)", &[0x44e2_1c90_f8d3_6144]),
@@ -705,6 +706,8 @@ pub mod clothes {
                 0x44e2_1c90_e8b8_0b13,
             ],
         ),
+        ("Chase event suit A (male)", &[0x44e2_1c90_4084_05aa, 0x1e2f_0834_37d1_4207]),
+        ("Chase event suit B (male)", &[0x44e2_1c90_1a63_cd8e]),
     ];
 
     /// A change the game is still loading: the ped's entity id and its ticket in the pool, the handle, and
