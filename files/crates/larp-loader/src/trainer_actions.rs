@@ -3182,6 +3182,21 @@ fn callers() -> String {
     from.join(" < ")
 }
 
+/// Chains of callers [`crash_trace`] has logged.
+static CRASH_CHAINS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Logs a change of health while the vehicle is indestructible, once for each chain of callers: what a crash
+/// calls to damage the car.
+#[cfg(windows)]
+fn crash_trace(what: std::fmt::Arguments) {
+    let from = callers();
+    let mut chains = CRASH_CHAINS.lock().unwrap_or_else(|e| e.into_inner());
+    if chains.len() < 80 && !chains.contains(&from) {
+        jot(format_args!("crash trace: {what}, from {from}"));
+        chains.push(from);
+    }
+}
+
 fn guarded(health: usize) -> bool {
     use std::sync::atomic::Ordering::Relaxed;
     health != 0
@@ -3202,10 +3217,11 @@ unsafe extern "win64" fn damage_hook(health: usize, by: f32, how: u32) {
     if by < 0.0 && TRACE_ON.load(Relaxed) {
         trace_damage(health, by, how);
     }
+    if by < 0.0 && VEHICLE_INVULNERABLE.load(Relaxed) && health != PLAYER_HEALTH.load(Relaxed) {
+        let car = if health == VEHICLE_HEALTH.load(Relaxed) { " of the car" } else { "" };
+        crash_trace(format_args!("loss of {by:.1} (kind {how:#x}){car}"));
+    }
     if by < 0.0 && guarded(health) {
-        if health == VEHICLE_HEALTH.load(Relaxed) && CAR_LOGGED.fetch_add(1, Relaxed) < 30 {
-            jot(format_args!("indestructible vehicle: loss of {by:.1} (kind {how:#x}) stopped, from {}", callers()));
-        }
         if health == PLAYER_HEALTH.load(Relaxed) {
             let total = read_u32(health + HEALTH_NOW_AT).map_or(f32::NAN, f32::from_bits);
             // Every loss as big as the health there is, and the first few of the rest.
@@ -3244,6 +3260,9 @@ unsafe extern "win64" fn health_hook(health: usize, now: f32, most: f32, part: u
     // peds shot down, neither traced), but every change ends here: its callers show the bullet's path.
     if TRACE_ON.load(Relaxed) && health != PLAYER_HEALTH.load(Relaxed) {
         trace_damage(health, now, HEALTH_UPDATE_KIND);
+    }
+    if VEHICLE_INVULNERABLE.load(Relaxed) && health != 0 && health == VEHICLE_HEALTH.load(Relaxed) {
+        crash_trace(format_args!("update of the car's health to {now:.1} of {most:.1}, part {part:#x}"));
     }
     let player = INVULNERABLE.load(Relaxed) && health != 0 && health == PLAYER_HEALTH.load(Relaxed);
     if player && now <= 0.0 {
