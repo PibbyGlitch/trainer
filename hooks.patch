@@ -1,8 +1,8 @@
 diff --git a/apps/larp/src/run.rs b/apps/larp/src/run.rs
-index cff9e629..b4da6760 100644
+index 745473b2..6fafee6e 100644
 --- a/apps/larp/src/run.rs
 +++ b/apps/larp/src/run.rs
-@@ -328,6 +328,22 @@ pub fn run(
+@@ -331,6 +331,22 @@ pub fn run(
      // Keyboard driving and the vehicle camera auto-center switch (both opt-in).
      // SAFETY: the mapped title image; no title thread runs yet.
      unsafe { larp_hle::vehicle::install(&hash, image.base()) };
@@ -25,7 +25,7 @@ index cff9e629..b4da6760 100644
      let late = LateDlls {
          host: resolver.host.clone(),
          title_dir: title_dir.to_owned(),
-@@ -1291,3 +1307,64 @@ mod quiet_title_watchdog_tests {
+@@ -1304,3 +1320,64 @@ mod quiet_title_watchdog_tests {
          assert!(finished.load(Ordering::Acquire));
      }
  }
@@ -104,10 +104,10 @@ index a5fa043f..e9ddf1a2 100644
      "Win32_Devices_Display",
      "Win32_Graphics_Direct3D",
 diff --git a/crates/larp-gpu/src/lib.rs b/crates/larp-gpu/src/lib.rs
-index fab3ca2d..e0ba88fa 100644
+index 8a6d0771..0b0c7410 100644
 --- a/crates/larp-gpu/src/lib.rs
 +++ b/crates/larp-gpu/src/lib.rs
-@@ -96,6 +96,7 @@ pub mod list;
+@@ -123,6 +123,7 @@ pub mod list;
  #[cfg(feature = "diagnostics")]
  mod loopreport;
  pub mod object;
@@ -225,10 +225,10 @@ index babfbb18..92b058dc 100644
          };
          super::blend::draw(host, list, back, format, (width, height), &slot.resource, f.RowPitch, at, (f.Width, f.Height))
 diff --git a/crates/larp-hle/src/lib.rs b/crates/larp-hle/src/lib.rs
-index f91b9b12..5a78ffbf 100644
+index 4648ead8..b42e99a9 100644
 --- a/crates/larp-hle/src/lib.rs
 +++ b/crates/larp-hle/src/lib.rs
-@@ -52,6 +52,7 @@ pub mod actionnames;
+@@ -73,6 +73,7 @@ pub mod actionnames;
  pub use host::HostPolicy;
  pub use registry::{HleExport, HleModule, registry};
  pub use larp_gpu::bvh;
@@ -250,7 +250,7 @@ index b00ff17e..f6d61913 100644
          stats::polled();
          self.deliver(events);
 diff --git a/crates/larp-hle/src/settings/menu.rs b/crates/larp-hle/src/settings/menu.rs
-index 334afbec..f22a2936 100644
+index 68448998..232b795a 100644
 --- a/crates/larp-hle/src/settings/menu.rs
 +++ b/crates/larp-hle/src/settings/menu.rs
 @@ -312,7 +312,7 @@ pub(super) fn pick(index: usize) -> Pick {
@@ -263,12 +263,12 @@ index 334afbec..f22a2936 100644
  
  fn nearest_sens_idx(sens: f32) -> usize {
 diff --git a/crates/larp-loader/Cargo.toml b/crates/larp-loader/Cargo.toml
-index 72cef6a2..a6fb0d9a 100644
+index 322007ee..8dd0942c 100644
 --- a/crates/larp-loader/Cargo.toml
 +++ b/crates/larp-loader/Cargo.toml
-@@ -26,6 +26,9 @@ windows-sys = { workspace = true, features = [
-     "Win32_System_Memory",
+@@ -27,6 +27,9 @@ windows-sys = { workspace = true, features = [
      "Win32_System_Performance",
+     "Win32_System_ProcessStatus",
      "Win32_System_Threading",
 +    "Win32_UI_Input_KeyboardAndMouse",
 +    "Win32_UI_Input_XboxController",
@@ -381,11 +381,11 @@ index 35532562..6c3ef965 100644
 +    }
  }
 diff --git a/crates/larp-loader/src/lib.rs b/crates/larp-loader/src/lib.rs
-index d4b44fbd..e0137080 100644
+index 9b6876b3..d5e50ade 100644
 --- a/crates/larp-loader/src/lib.rs
 +++ b/crates/larp-loader/src/lib.rs
-@@ -25,6 +25,8 @@ mod console_insn;
- mod crash;
+@@ -53,6 +53,8 @@ mod crash;
+ mod crash_dump;
  mod detour;
  mod hooks;
 +pub mod trainer_actions;
