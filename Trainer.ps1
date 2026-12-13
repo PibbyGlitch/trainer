@@ -192,6 +192,10 @@ switch ($Do) {
     }
     'update-trainer' {
         TakeOut
+        if (git -C $PSScriptRoot status --porcelain) {
+            git -C $PSScriptRoot stash --include-untracked --quiet
+            Write-Host 'Edits in the trainer folder were set aside (git stash) so it can update.'
+        }
         $before = git -C $PSScriptRoot rev-parse HEAD
         git -C $PSScriptRoot pull --ff-only
         $pulled = $LASTEXITCODE -eq 0
